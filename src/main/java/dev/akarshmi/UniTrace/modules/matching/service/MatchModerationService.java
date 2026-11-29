@@ -20,12 +20,16 @@ import dev.akarshmi.UniTrace.modules.exceptions.customExceptions.MatchNotFoundEx
 import dev.akarshmi.UniTrace.modules.item.dto.ItemResponse;
 import dev.akarshmi.UniTrace.modules.item.entity.Item;
 import dev.akarshmi.UniTrace.modules.item.entity.ItemStatus;
+import dev.akarshmi.UniTrace.modules.item.entity.ItemType;
 import dev.akarshmi.UniTrace.modules.item.repository.ItemRepository;
 import dev.akarshmi.UniTrace.modules.matching.dto.CompleteHandoverRequest;
 import dev.akarshmi.UniTrace.modules.matching.dto.DeskMatchResponse;
 import dev.akarshmi.UniTrace.modules.matching.entity.Match;
 import dev.akarshmi.UniTrace.modules.matching.entity.MatchStatus;
 import dev.akarshmi.UniTrace.modules.matching.event.MatchApprovedEvent;
+import dev.akarshmi.UniTrace.modules.notification.event.HandoverCompletedEvent;
+import dev.akarshmi.UniTrace.modules.notification.event.MatchRejectedEvent;
+import dev.akarshmi.UniTrace.modules.notification.event.ItemReceivedEvent;
 import dev.akarshmi.UniTrace.modules.matching.mapper.MatchMapper;
 import dev.akarshmi.UniTrace.modules.matching.repository.MatchRepository;
 import dev.akarshmi.UniTrace.modules.user.entity.User;
@@ -95,7 +99,9 @@ public class MatchModerationService {
         lost.markMatched();
         found.markMatched();
 
-        events.publishEvent(new MatchApprovedEvent(m.getId(), lost.getReportedBy().getUniEmail(),
+        events.publishEvent(new MatchApprovedEvent(m.getId(), lost.getId(), found.getId(),
+                lost.getReportedBy().getId(), found.getReportedBy().getId(),
+                lost.getReportedBy().getUniEmail(),
                 found.getReportedBy().getUniEmail(), lost.getTitle(), found.getTitle(), key, expires, false));
         return mapper.toDesk(m);
     }
@@ -105,6 +111,8 @@ public class MatchModerationService {
         User moderator = moderator(moderatorEmail);
         Match m = load(matchId);
         m.reject(moderator.getId(), note, clock.instant());
+        events.publishEvent(new MatchRejectedEvent(
+                m.getId(), lostOwnerId(m), m.getLostItem().getId()));
         return mapper.toDesk(m);
     }
 
@@ -119,7 +127,9 @@ public class MatchModerationService {
         String key = keys.generate();
         m.reissueKey(keys.hash(key), expires);
 
-        events.publishEvent(new MatchApprovedEvent(m.getId(), m.getLostItem().getReportedBy().getUniEmail(),
+        events.publishEvent(new MatchApprovedEvent(m.getId(), m.getLostItem().getId(), m.getFoundItem().getId(),
+                m.getLostItem().getReportedBy().getId(), m.getFoundItem().getReportedBy().getId(),
+                m.getLostItem().getReportedBy().getUniEmail(),
                 m.getFoundItem().getReportedBy().getUniEmail(), m.getLostItem().getTitle(),
                 m.getFoundItem().getTitle(), key, expires, true));
         return mapper.toDesk(m);
@@ -159,6 +169,8 @@ public class MatchModerationService {
         found.markClaimed();
         matches.supersede(m.getId(), List.of(lost.getId(), found.getId()),
                 MatchStatus.PENDING, MatchStatus.EXPIRED, now);
+        events.publishEvent(new HandoverCompletedEvent(
+                m.getId(), lost.getReportedBy().getId(), found.getReportedBy().getId()));
         return mapper.toDesk(m);
     }
 
@@ -166,14 +178,23 @@ public class MatchModerationService {
     @Transactional
     public ItemResponse markReceived(UUID itemId, String moderatorEmail) {
         User moderator = moderator(moderatorEmail);
-        Item item = items.findById(itemId).orElseThrow(ItemNotFoundException::new);
+        Item item = items.findByIdForUpdate(itemId).orElseThrow(ItemNotFoundException::new);
+        if (item.getType() != ItemType.FOUND) {
+            throw new InvalidMatchStateException("Only found items can be received at the desk.");
+        }
         if (item.getStatus() == ItemStatus.CLOSED || item.getStatus() == ItemStatus.CLAIMED) {
             throw new InvalidMatchStateException("Item is " + item.getStatus() + " and cannot be received.");
         }
         if (item.getDeskReceivedAt() == null) {
             item.markReceivedAtDesk(clock.instant(), moderator.getId());
+            events.publishEvent(new ItemReceivedEvent(
+                    item.getId(), item.getReportedBy().getId(), item.getTitle(), item.getDeskReceivedAt()));
         }
         return ItemResponse.from(item);
+    }
+
+    private UUID lostOwnerId(Match match) {
+        return match.getLostItem().getReportedBy().getId();
     }
 
     private Match load(UUID id) {

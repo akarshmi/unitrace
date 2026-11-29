@@ -1,6 +1,7 @@
 package dev.akarshmi.UniTrace.modules.configs;
 
 import java.net.http.HttpClient;
+import java.time.Clock;
 
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -16,6 +17,11 @@ import org.springframework.web.client.RestClient;
 @EnableConfigurationProperties({EmbeddingProperties.class, EmbeddingJobProperties.class,
         MatchingProperties.class, DeskProperties.class})
 public class MatchingConfig {
+
+    @Bean
+    Clock applicationClock() {
+        return Clock.systemUTC();
+    }
 
     /** Blocking (MVC-friendly) client with explicit timeouts for the embedding service. */
     @Bean("embeddingRestClient")

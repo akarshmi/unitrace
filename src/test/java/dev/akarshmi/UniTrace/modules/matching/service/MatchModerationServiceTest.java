@@ -1,11 +1,20 @@
 package dev.akarshmi.UniTrace.modules.matching.service;
 
 import static org.junit.jupiter.api.Assertions.*;
+
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -14,12 +23,7 @@ import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 
 import dev.akarshmi.UniTrace.modules.configs.DeskProperties;
@@ -90,6 +94,7 @@ class MatchModerationServiceTest {
     private void lenientMatch() {
         org.mockito.Mockito.lenient().when(matches.fetchById(any())).thenReturn(Optional.of(match));
         org.mockito.Mockito.lenient().when(items.findById(any())).thenReturn(Optional.of(found));
+        org.mockito.Mockito.lenient().when(items.findByIdForUpdate(any())).thenReturn(Optional.of(found));
     }
 
     private String approveAndCaptureKey() {
@@ -219,5 +224,12 @@ class MatchModerationServiceTest {
 
         found.close();
         assertThrows(InvalidMatchStateException.class, () -> service.markReceived(found.getId(), MOD_EMAIL));
+    }
+
+    @Test
+    void markReceivedRefusesLostItems() {
+        when(items.findByIdForUpdate(lost.getId())).thenReturn(Optional.of(lost));
+        assertThrows(InvalidMatchStateException.class, () -> service.markReceived(lost.getId(), MOD_EMAIL));
+        assertNull(lost.getDeskReceivedAt());
     }
 }
